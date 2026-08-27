@@ -1,0 +1,243 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum MealType {
+  BREAKFAST
+  LUNCH
+  DINNER
+  SNACK
+}
+
+enum AvoidCategory {
+  FILLER_GUM
+  GRAIN_LEGUME
+  ADDED_SUGAR
+  SEED_OIL
+  CURED_MEAT
+  PERSONAL_DISLIKE
+  DAIRY_CAUTION
+}
+
+enum MilestoneType {
+  START
+  LBS_LOST
+  UNDER_WEIGHT
+  MONTH_COMPLETE
+  GOAL_REACHED
+}
+
+enum JournalSection {
+  WHY_IM_DOING_THIS
+  MONTH_1
+  MONTH_2
+  MONTH_3
+  MONTH_4
+  MONTH_5
+  GOAL_REACHED
+}
+
+// ---------- Workout library ----------
+
+model Slot {
+  id      String @id @default(cuid())
+  weekday Weekday
+  name    String // "Chest", "Back", "Walk", "Cardio", "Full Rest", ...
+  order   Int // display order within the day
+
+  exercises Exercise[]
+  entries   WorkoutExerciseEntry[]
+
+  @@unique([weekday, name])
+  @@index([weekday, order])
+}
+
+model Exercise {
+  id           String   @id @default(cuid())
+  slot         Slot     @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  slotId       String
+  name         String
+  variantLabel String? // "A" | "B" | "C" from the seed library, null for user-added
+  defaultSets  Int?
+  defaultReps  Int?
+  formCue      String?
+  isCustom     Boolean  @default(false)
+  archived     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  entries WorkoutExerciseEntry[]
+
+  @@unique([slotId, variantLabel, name])
+  @@index([slotId])
+}
+
+// ---------- Daily workout logging ----------
+
+model WorkoutDay {
+  id          String   @id @default(cuid())
+  date        DateTime @unique @db.Date
+  weekday     Weekday
+  feeling     String?
+  walkDone    Boolean?
+  walkMinutes Int?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  exerciseEntries WorkoutExerciseEntry[]
+
+  @@index([weekday, date])
+}
+
+model WorkoutExerciseEntry {
+  id           String     @id @default(cuid())
+  workoutDay   WorkoutDay @relation(fields: [workoutDayId], references: [id], onDelete: Cascade)
+  workoutDayId String
+  slot         Slot       @relation(fields: [slotId], references: [id])
+  slotId       String
+  exercise     Exercise   @relation(fields: [exerciseId], references: [id])
+  exerciseId   String
+  order        Int // position among exercises within this slot on this day ("+ Add Exercise")
+
+  sets SetLog[]
+
+  @@index([workoutDayId, slotId])
+}
+
+model SetLog {
+  id        String               @id @default(cuid())
+  entry     WorkoutExerciseEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  entryId   String
+  setNumber Int // 1-5
+  reps      Int // 1-20
+  weightLbs Int // 5-300, step 5
+
+  @@unique([entryId, setNumber])
+}
+
+// ---------- Nutrition ----------
+
+model NutritionTarget {
+  id            String   @id @default(cuid())
+  effectiveDate DateTime @db.Date // latest row (by date) is "current"; keeps history if targets change
+  calories      Int      @default(1700)
+  proteinG      Int      @default(170)
+  fatG          Int      @default(66)
+  carbG         Int      @default(100)
+  createdAt     DateTime @default(now())
+}
+
+model AvoidIngredient {
+  id       String        @id @default(cuid())
+  name     String        @unique
+  category AvoidCategory
+  note     String?
+  aliases  String[]
+
+  flaggedIn MealIngredient[]
+}
+
+model Meal {
+  id        String   @id @default(cuid())
+  date      DateTime @db.Date
+  mealType  MealType
+  name      String?
+  calories  Int?
+  proteinG  Float?
+  fatG      Float?
+  carbG     Float?
+  notes     String?
+  createdAt DateTime @default(now())
+
+  ingredients MealIngredient[]
+
+  @@index([date])
+}
+
+model MealIngredient {
+  id                String           @id @default(cuid())
+  meal              Meal             @relation(fields: [mealId], references: [id], onDelete: Cascade)
+  mealId            String
+  text              String // free text as typed, e.g. "liquid whole eggs"
+  avoidIngredient   AvoidIngredient? @relation(fields: [avoidIngredientId], references: [id])
+  avoidIngredientId String?
+}
+
+// ---------- Weight & milestones ----------
+
+model WeightEntry {
+  id        String   @id @default(cuid())
+  date      DateTime @unique @db.Date
+  weightLbs Float
+  notes     String?
+  createdAt DateTime @default(now())
+}
+
+model Milestone {
+  id              String        @id @default(cuid())
+  type            MilestoneType
+  label           String // "10 lbs lost in v2!"
+  targetWeightLbs Float
+  targetDate      DateTime?     @db.Date // used for MONTH_COMPLETE markers
+  achievedDate    DateTime?     @db.Date
+  order           Int
+  createdAt       DateTime      @default(now())
+}
+
+// ---------- Journal ----------
+
+model JournalPrompt {
+  id      String         @id @default(cuid())
+  section JournalSection
+  order   Int
+  text    String
+
+  entry JournalEntry?
+
+  @@unique([section, order])
+}
+
+model JournalEntry {
+  id        String        @id @default(cuid())
+  prompt    JournalPrompt @relation(fields: [promptId], references: [id], onDelete: Cascade)
+  promptId  String        @unique
+  response  String        @db.Text
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+}
+
+model WeeklyReflection {
+  id            String   @id @default(cuid())
+  weekStartDate DateTime @unique @db.Date // Monday of the week
+  notes         String?  @db.Text
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+// ---------- Goals / config (singleton) ----------
+
+model Goal {
+  id             Int       @id @default(1)
+  startWeightLbs Float
+  goalWeightLbs  Float
+  goalDate       DateTime? @db.Date // nullable — not every journey has a target date set yet
+  updatedAt      DateTime  @updatedAt
+}
